@@ -184,6 +184,7 @@ struct FeedView<Header: View>: View {
     @ViewBuilder var header: Header
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.isEnabled) private var isEnabled
     @State private var position = ScrollPosition(idType: FeedItem.ID.self)
     @State private var isAtTop = true
     @FocusState private var focused: Bool
@@ -241,6 +242,7 @@ struct FeedView<Header: View>: View {
         .focusable()
         .focusEffectDisabled()
         .focused($focused)
+        .onChange(of: isEnabled) { focused = isEnabled }
         .onKeyPress(phases: .down) { press in handleKey(press) }
         .modifier(DebugAutoScroll(feed: feed, position: $position))
         .overlay(alignment: .top) {
@@ -271,7 +273,7 @@ struct FeedView<Header: View>: View {
         }
         .onAppear {
             feed.loadIfNeeded(model)
-            focused = true
+            focused = isEnabled
             // Come back to the post you were reading when switching tabs.
             if let anchor = feed.anchorID, feed.items.contains(where: { $0.id == anchor }) {
                 DispatchQueue.main.async { position.scrollTo(id: anchor, anchor: .top) }
