@@ -82,13 +82,21 @@ struct MainView: View {
 
     var body: some View {
         @Bindable var model = model
-        NavigationStack(path: model.path(for: model.section)) {
+        let path = model.paths[model.section] ?? []
+        SlidingStack(path: path, swipeEnabled: model.compose == nil && model.confirmDelete == nil) {
             root(for: model.section)
-                .navigationDestination(for: Route.self) { RouteView(route: $0) }
+        } goBack: { [section = model.section] in
+            guard model.section == section, model.paths[section] == path, !path.isEmpty,
+                  model.compose == nil, model.confirmDelete == nil else { return }
+            model.paths[section]?.removeLast()
         }
         .id(model.section)
-        .background(Color.black)
         .toolbar {
+            if !path.isEmpty {
+                ToolbarItem(placement: .navigation) {
+                    Button("Back", systemImage: "chevron.backward") { model.paths[model.section]?.removeLast() }
+                }
+            }
             ToolbarItem(placement: .principal) { SectionSwitcher(showTitles: !compactNavigation) }
                 .sharedBackgroundVisibility(.hidden)
             sharedToolbar
@@ -152,6 +160,111 @@ struct MainView: View {
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) { AccountMenu() }
+    }
+}
+
+private struct SlidingStack<Root: View>: View {
+    let path: [Route]
+    let swipeEnabled: Bool
+    @ViewBuilder let root: () -> Root
+    let goBack: () -> Void
+    @State private var progress: CGFloat = 0
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                pane(root(), depth: 0, width: geometry.size.width)
+                ForEach(path.enumerated(), id: \.offset) { index, route in
+                    pane(RouteView(route: route).id(route), depth: index + 1, width: geometry.size.width)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.3), value: path)
+            .overlay {
+                if swipeEnabled && !path.isEmpty {
+                    SwipeMonitor(progress: $progress) {
+                        // AppKit has already animated the pane offscreen.
+                        var transaction = Transaction()
+                        transaction.disablesAnimations = progress > 0
+                        withTransaction(transaction) {
+                            progress = 0
+                            goBack()
+                        }
+                    }
+                    .id(path)
+                    .allowsHitTesting(false)
+                    .onDisappear { progress = 0 }
+                }
+            }
+        }
+        .background(Color.black)
+    }
+
+    private func pane(_ content: some View, depth: Int, width: CGFloat) -> some View {
+        let distance = path.count - depth
+        let front = distance == 0
+        let offset = front ? progress : -0.25 * (1 - progress)
+        return content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .environment(\.scenePhase, front ? phase : .background)
+            .disabled(!front)
+            .allowsHitTesting(front && progress == 0)
+            .accessibilityHidden(!front)
+            .overlay(Color.black.opacity(front ? 0 : 0.25 * (1 - progress)).allowsHitTesting(false))
+            .offset(x: reduceMotion ? 0 : offset * width)
+            .opacity(distance > 1 ? 0 : reduceMotion && front ? 1 - progress : 1)
+            .zIndex(Double(depth))
+    }
+}
+
+private struct SwipeMonitor: NSViewRepresentable {
+    @Binding var progress: CGFloat
+    let goBack: () -> Void
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        let direction: CGFloat = context.environment.layoutDirection == .leftToRight ? 1 : -1
+        var pending = false
+        context.coordinator.monitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .swipe]) { [weak view] event in
+            guard let view, let window = view.window, event.window === window, window.isKeyWindow,
+                  view.bounds.contains(view.convert(event.locationInWindow, from: nil)) else { return event }
+            if event.type == .swipe {
+                guard event.deltaX * direction > 0 else { return event }
+                goBack()
+                return nil
+            }
+
+            // Decide once per gesture so a vertical scroll can't turn into Back.
+            if event.phase == .began { pending = true }
+            guard pending, event.phase == .began || event.phase == .changed,
+                  NSEvent.isSwipeTrackingFromScrollEventsEnabled else { return event }
+            let x = event.scrollingDeltaX, y = event.scrollingDeltaY
+            guard x != 0 || y != 0 else { return event }
+            pending = false
+            guard x * direction > 2 * abs(y) else { return event }
+            event.trackSwipeEvent(options: [.lockDirection, .clampGestureAmount],
+                                  dampenAmountThresholdMin: min(0, direction), max: max(0, direction)) { [weak view] amount, _, complete, stop in
+                guard view?.window?.isKeyWindow == true else {
+                    stop.pointee = true
+                    progress = 0
+                    return
+                }
+                if complete && amount == direction { goBack() }
+                else { progress = complete ? 0 : amount * direction }
+            }
+            return nil
+        }
+        return view
+    }
+
+    final class Coordinator { var monitor: Any? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func updateNSView(_ view: NSView, context: Context) {}
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        if let monitor = coordinator.monitor { NSEvent.removeMonitor(monitor) }
     }
 }
 

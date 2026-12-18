@@ -25,6 +25,7 @@ struct TweetDetailView: View {
     @State private var isPosting = false
     @FocusState private var replyFocused: Bool
     @FocusState private var threadFocused: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     init(tweetID: String, initial: XTweet? = nil) {
         self.tweetID = tweetID
@@ -79,7 +80,7 @@ struct TweetDetailView: View {
             }
             return .handled
         }
-        .onAppear { threadFocused = true }
+        .onChange(of: isEnabled, initial: true) { threadFocused = isEnabled }
         .safeAreaBar(edge: .bottom) { replyBar(to: parts.focal ?? initial) }
         .navigationTitle("Post")
         .onAppear { feed.loadIfNeeded(model) }
