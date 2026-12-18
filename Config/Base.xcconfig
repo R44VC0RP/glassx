@@ -5,4 +5,7 @@ CODE_SIGN_STYLE = Manual
 CODE_SIGN_IDENTITY = -
 DEVELOPMENT_TEAM =
 
+// SwiftUI's VideoPlayer resolves AVPlayerView at runtime.
+OTHER_LDFLAGS = $(inherited) -Wl,-needed_framework,AVKit
+
 #include? "Local.xcconfig"
